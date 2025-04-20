@@ -101,7 +101,7 @@ class Game {
         this.gameActive = true;
         this.distance = 0;
         this.speed = 5;
-        this.startScreen.classList.add('hidden');
+        document.getElementById('start-screen').style.display = 'none';
         
         // Generate initial chunks
         this.chunkGenerator.generateInitialChunks();
@@ -177,4 +177,3 @@ class Game {
 
 // Initialize the game
 const game = new Game();
-
