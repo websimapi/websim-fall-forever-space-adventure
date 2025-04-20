@@ -47,9 +47,9 @@ class Game {
         this.finalScoreElement = document.getElementById('final-score');
         this.startScreen = document.getElementById('start-screen');
 
-        // Initial camera position
-        this.camera.position.set(0, 10, 0);
-        this.camera.lookAt(0, 0, 0);
+        // Initial camera position for downward view
+        this.camera.position.set(0, 8, 2);
+        this.camera.lookAt(0, -10, 0);
     }
 
     setupEventListeners() {

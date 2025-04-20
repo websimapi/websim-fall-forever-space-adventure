@@ -230,13 +230,17 @@ export class Player {
         this.model.rotation.x = Math.PI + targetRotationX;
         this.model.rotation.z = targetRotationZ;
         
-        // Update camera to follow player
+        // Update camera to follow player with downward view
         this.camera.position.set(
             this.position.x,
-            this.position.y + 3,
-            this.position.z + 5
+            this.position.y + 8, // Position camera higher above player
+            this.position.z + 2  // Reduced z-offset for more downward angle
         );
-        this.camera.lookAt(this.position);
+        this.camera.lookAt(new THREE.Vector3(
+            this.position.x,
+            this.position.y - 10, // Look at a point below the player
+            this.position.z
+        ));
         
         // Update particle trail
         this.updateParticleTrail(fallSpeed);
@@ -295,4 +299,3 @@ export class Player {
         };
     }
 }
-
