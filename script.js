@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ChunkGenerator } from './chunk-generator.js';
 import { Player } from './player.js';
+import { SpaceEffects } from './space-effects.js';
 
 class Game {
     constructor() {
@@ -26,8 +27,9 @@ class Game {
         directionalLight.position.set(5, 5, 5);
         this.scene.add(directionalLight);
 
-        // Create starfield background
-        this.createStarfield();
+        // Create visual effects
+        this.spaceEffects = new SpaceEffects();
+        this.stars = this.spaceEffects.createStarfield(this.scene);
 
         // Game state
         this.gameActive = false;
@@ -117,27 +119,6 @@ class Game {
         });
     }
 
-    createStarfield() {
-        const starGeometry = new THREE.BufferGeometry();
-        const starMaterial = new THREE.PointsMaterial({
-            color: 0xffffff,
-            size: 0.1,
-            transparent: true
-        });
-
-        const starVertices = [];
-        for (let i = 0; i < 10000; i++) {
-            const x = (Math.random() - 0.5) * 2000;
-            const y = (Math.random() - 0.5) * 2000;
-            const z = (Math.random() - 0.5) * 2000;
-            starVertices.push(x, y, z);
-        }
-
-        starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3));
-        this.stars = new THREE.Points(starGeometry, starMaterial);
-        this.scene.add(this.stars);
-    }
-
     startGame() {
         this.gameActive = true;
         this.distance = 0;
@@ -206,22 +187,6 @@ class Game {
         
         // Update player with collision results
         this.player.update(this.speed, collisionResults);
-        
-        // Get collision impact and reduce speed accordingly
-        const collisionImpact = this.player.getCollisionImpact();
-        if (collisionImpact > 0) {
-            // Calculate speed reduction based on impact (stronger impacts slow down more)
-            const speedReduction = collisionImpact * 0.15;
-            
-            // Reduce speed but don't go below minimum speed
-            this.speed = Math.max(3, this.speed - speedReduction);
-            
-            // Visual feedback for speed reduction (flash the speed display)
-            this.speedElement.style.color = '#f00';
-            setTimeout(() => {
-                this.speedElement.style.color = '#fff';
-            }, 300);
-        }
         
         // Check player health
         if (playerHealth <= 0) {
