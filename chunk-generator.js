@@ -10,6 +10,7 @@ export class ChunkGenerator {
         this.activeChunks = 5;
         this.chunkOffset = -300;
         this.colliders = [];
+        this.debugMode = false; // Set to true to visualize colliders
     }
 
     generateInitialChunks() {
@@ -75,13 +76,66 @@ export class ChunkGenerator {
         
         chunk.add(obstacle);
         
-        const worldPos = new THREE.Vector3(x, y + chunk.position.y, z);
+        // Create collider data with worldPosition calculation function
         this.colliders.push({
             object: obstacle,
             chunk: chunk,
-            worldPosition: worldPos,
-            type: obstacle.userData.type
+            localPosition: new THREE.Vector3(x, y, z),
+            type: obstacle.userData.type,
+            getWorldPosition: () => {
+                const worldPos = new THREE.Vector3();
+                obstacle.getWorldPosition(worldPos);
+                return worldPos;
+            }
         });
+        
+        // Add debug visualization if needed
+        if (this.debugMode) {
+            this.addColliderVisualization(obstacle, chunk);
+        }
+    }
+
+    addColliderVisualization(obstacle, chunk) {
+        let helperGeometry;
+        let helperMaterial = new THREE.MeshBasicMaterial({
+            color: 0xff0000,
+            wireframe: true,
+            transparent: true,
+            opacity: 0.5
+        });
+        
+        if (obstacle.userData.type === 'obstacle') {
+            helperGeometry = new THREE.SphereGeometry(obstacle.userData.radius, 16, 8);
+            const helper = new THREE.Mesh(helperGeometry, helperMaterial);
+            helper.position.copy(obstacle.position);
+            chunk.add(helper);
+        } else if (obstacle.userData.type === 'ring') {
+            const ringHelper = new THREE.Group();
+            
+            // Inner boundary
+            const innerGeometry = new THREE.TorusGeometry(
+                obstacle.userData.innerRadius, 0.2, 8, 24);
+            const innerHelper = new THREE.Mesh(innerGeometry, helperMaterial);
+            ringHelper.add(innerHelper);
+            
+            // Outer boundary
+            const outerGeometry = new THREE.TorusGeometry(
+                obstacle.userData.outerRadius, 0.2, 8, 24);
+            const outerHelper = new THREE.Mesh(outerGeometry, helperMaterial);
+            ringHelper.add(outerHelper);
+            
+            ringHelper.position.copy(obstacle.position);
+            ringHelper.rotation.copy(obstacle.rotation);
+            chunk.add(ringHelper);
+        } else if (obstacle.userData.type === 'tunnel') {
+            helperGeometry = new THREE.CylinderGeometry(
+                obstacle.userData.radius, obstacle.userData.radius, 
+                obstacle.userData.height, 16, 1, true);
+            const helper = new THREE.Mesh(helperGeometry, helperMaterial);
+            helper.position.copy(obstacle.position);
+            helper.rotation.copy(obstacle.rotation);
+            chunk.add(helper);
+        }
     }
 
     createAsteroid(color) {
@@ -240,6 +294,172 @@ export class ChunkGenerator {
         chunk.add(particles);
     }
 
+    checkCollisions(playerPosition, playerRadius, playerVelocity) {
+        const collisionResults = [];
+        
+        for (const collider of this.colliders) {
+            const object = collider.object;
+            // Get updated world position from the object directly
+            const obstacleWorldPos = collider.getWorldPosition();
+            
+            if (object.userData.type === 'obstacle') {
+                const distance = playerPosition.distanceTo(obstacleWorldPos);
+                const combinedRadius = playerRadius + object.userData.radius;
+                
+                if (distance < combinedRadius) {
+                    const normal = new THREE.Vector3().subVectors(playerPosition, obstacleWorldPos).normalize();
+                    const overlap = combinedRadius - distance;
+                    
+                    collisionResults.push({
+                        object: object,
+                        normal: normal,
+                        overlap: overlap,
+                        elasticity: object.userData.elasticity,
+                        mass: object.userData.mass,
+                        position: obstacleWorldPos.clone(),
+                        relativeVelocity: playerVelocity.clone()
+                    });
+                }
+            } 
+            else if (object.userData.type === 'tunnel') {
+                // Get the tunnel's orientation in world space
+                const tunnelMatrix = new THREE.Matrix4();
+                object.updateMatrixWorld();
+                tunnelMatrix.copy(object.matrixWorld);
+                
+                // Transform player position to local space of tunnel
+                const localPos = playerPosition.clone().applyMatrix4(
+                    new THREE.Matrix4().copy(tunnelMatrix).invert()
+                );
+                
+                // Check if player is within the height of the cylinder
+                if (Math.abs(localPos.y) <= object.userData.height / 2) {
+                    // Calculate distance to cylinder axis
+                    const radialDist = Math.sqrt(localPos.x * localPos.x + localPos.z * localPos.z);
+                    const distToWall = Math.abs(radialDist - object.userData.radius);
+                    
+                    if (distToWall < playerRadius) {
+                        // Calculate normal in local space
+                        const normalLocal = new THREE.Vector3(localPos.x, 0, localPos.z).normalize();
+                        if (radialDist > object.userData.radius) {
+                            normalLocal.negate(); // If outside, normal points inward
+                        }
+                        
+                        // Transform normal to world space
+                        const normalWorld = normalLocal.clone()
+                            .applyMatrix4(new THREE.Matrix4().extractRotation(tunnelMatrix));
+                        
+                        collisionResults.push({
+                            object: object,
+                            normal: normalWorld,
+                            overlap: playerRadius - distToWall,
+                            elasticity: object.userData.elasticity,
+                            mass: object.userData.mass,
+                            position: obstacleWorldPos.clone(),
+                            relativeVelocity: playerVelocity.clone()
+                        });
+                    }
+                }
+            }
+            else if (object.userData.type === 'ring') {
+                // Transform to ring's local space
+                const ringMatrix = new THREE.Matrix4();
+                object.updateMatrixWorld();
+                ringMatrix.copy(object.matrixWorld);
+                
+                const localPos = playerPosition.clone().applyMatrix4(
+                    new THREE.Matrix4().copy(ringMatrix).invert()
+                );
+                
+                // Distance to ring plane
+                const distToPlane = Math.abs(localPos.y);
+                
+                if (distToPlane < playerRadius) {
+                    // Distance from center in ring plane
+                    const radialDist = Math.sqrt(localPos.x * localPos.x + localPos.z * localPos.z);
+                    
+                    // Check if we're near the inner or outer edge
+                    const nearInnerEdge = Math.abs(radialDist - object.userData.innerRadius) < playerRadius;
+                    const nearOuterEdge = Math.abs(radialDist - object.userData.outerRadius) < playerRadius;
+                    
+                    if ((radialDist >= object.userData.innerRadius - playerRadius && 
+                         radialDist <= object.userData.outerRadius + playerRadius)) {
+                        
+                        let normal, overlap;
+                        
+                        // Determine collision type and calculate normal and overlap
+                        if (radialDist < object.userData.innerRadius) {
+                            // Collision with inner edge
+                            const normalLocal = new THREE.Vector3(localPos.x, 0, localPos.z).normalize().negate();
+                            normal = normalLocal.clone().applyMatrix4(
+                                new THREE.Matrix4().extractRotation(ringMatrix));
+                            overlap = playerRadius - (object.userData.innerRadius - radialDist);
+                        } 
+                        else if (radialDist > object.userData.outerRadius) {
+                            // Collision with outer edge
+                            const normalLocal = new THREE.Vector3(localPos.x, 0, localPos.z).normalize();
+                            normal = normalLocal.clone().applyMatrix4(
+                                new THREE.Matrix4().extractRotation(ringMatrix));
+                            overlap = playerRadius - (radialDist - object.userData.outerRadius);
+                        } 
+                        else if (distToPlane < playerRadius) {
+                            // Collision with flat face of ring
+                            const normalLocal = new THREE.Vector3(0, Math.sign(localPos.y), 0);
+                            normal = normalLocal.clone().applyMatrix4(
+                                new THREE.Matrix4().extractRotation(ringMatrix));
+                            overlap = playerRadius - distToPlane;
+                        }
+                        
+                        if (normal && overlap > 0) {
+                            collisionResults.push({
+                                object: object,
+                                normal: normal,
+                                overlap: overlap,
+                                elasticity: object.userData.elasticity,
+                                mass: object.userData.mass,
+                                position: obstacleWorldPos.clone(),
+                                relativeVelocity: playerVelocity.clone()
+                            });
+                        }
+                    }
+                }
+            }
+            else if (object.userData.type === 'debris-field') {
+                // Handle debris field as a whole first
+                const distance = playerPosition.distanceTo(obstacleWorldPos);
+                
+                if (distance < object.userData.radius + playerRadius) {
+                    // Then check individual debris pieces
+                    for (let i = 0; i < object.children.length; i++) {
+                        const debris = object.children[i];
+                        const debrisWorldPos = new THREE.Vector3();
+                        debris.getWorldPosition(debrisWorldPos);
+                        
+                        const debrisDistance = playerPosition.distanceTo(debrisWorldPos);
+                        const combinedRadius = playerRadius + debris.userData.radius;
+                        
+                        if (debrisDistance < combinedRadius) {
+                            const normal = new THREE.Vector3().subVectors(playerPosition, debrisWorldPos).normalize();
+                            const overlap = combinedRadius - debrisDistance;
+                            
+                            collisionResults.push({
+                                object: debris,
+                                normal: normal,
+                                overlap: overlap,
+                                elasticity: debris.userData.elasticity,
+                                mass: debris.userData.mass,
+                                position: debrisWorldPos.clone(),
+                                relativeVelocity: playerVelocity.clone()
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        
+        return collisionResults;
+    }
+
     update(playerY) {
         const lowestChunk = this.chunks.reduce(
             (lowest, chunk) => chunk.position < lowest.position ? chunk : lowest, 
@@ -261,131 +481,11 @@ export class ChunkGenerator {
                 this.chunks = this.chunks.filter(chunk => chunk !== highestChunk);
             }
         }
-    }
-
-    checkCollisions(playerPosition, playerRadius, playerVelocity) {
-        const collisionResults = [];
         
+        // Update collider world positions
         for (const collider of this.colliders) {
-            const object = collider.object;
-            const obstacleWorldPos = new THREE.Vector3();
-            object.getWorldPosition(obstacleWorldPos);
-            
-            if (object.userData.type === 'obstacle') {
-                const distance = playerPosition.distanceTo(obstacleWorldPos);
-                const combinedRadius = playerRadius + object.userData.radius;
-                
-                if (distance < combinedRadius) {
-                    const normal = new THREE.Vector3().subVectors(playerPosition, obstacleWorldPos).normalize();
-                    const overlap = combinedRadius - distance;
-                    
-                    collisionResults.push({
-                        object: object,
-                        normal: normal,
-                        overlap: overlap,
-                        elasticity: object.userData.elasticity,
-                        mass: object.userData.mass,
-                        position: obstacleWorldPos.clone()
-                    });
-                }
-            } 
-            else if (object.userData.type === 'tunnel') {
-                const distance = new THREE.Vector2(
-                    playerPosition.x - obstacleWorldPos.x,
-                    playerPosition.z - obstacleWorldPos.z
-                ).length();
-                
-                if (Math.abs(distance - object.userData.radius) < playerRadius * 2 &&
-                    Math.abs(playerPosition.y - obstacleWorldPos.y) < object.userData.height / 2) {
-                    
-                    const localPos = new THREE.Vector3().copy(playerPosition).sub(obstacleWorldPos);
-                    object.worldToLocal(localPos);
-                    
-                    if (Math.abs(localPos.y) <= object.userData.height / 2) {
-                        const radialDist = Math.sqrt(
-                            localPos.x * localPos.x + 
-                            localPos.z * localPos.z
-                        );
-                        
-                        const distToWall = Math.abs(radialDist - object.userData.radius);
-                        
-                        if (distToWall < playerRadius) {
-                            const radialNormal = new THREE.Vector3(localPos.x, 0, localPos.z).normalize();
-                            let normal;
-                            
-                            if (radialDist < object.userData.radius) {
-                                normal = radialNormal.clone();
-                            } else {
-                                normal = radialNormal.clone().negate();
-                            }
-                            
-                            const normalMatrix = new THREE.Matrix3().getNormalMatrix(object.matrixWorld);
-                            normal.applyMatrix3(normalMatrix).normalize();
-                            
-                            collisionResults.push({
-                                object: object,
-                                normal: normal,
-                                overlap: playerRadius - distToWall,
-                                elasticity: object.userData.elasticity,
-                                mass: object.userData.mass,
-                                position: obstacleWorldPos.clone()
-                            });
-                        }
-                    }
-                }
-            }
-            else if (object.userData.type === 'ring') {
-                const distToRing = Math.abs(playerPosition.y - obstacleWorldPos.y);
-                
-                if (distToRing < playerRadius) {
-                    const playerPosInPlane = new THREE.Vector2(
-                        playerPosition.x - obstacleWorldPos.x,
-                        playerPosition.z - obstacleWorldPos.z
-                    );
-                    
-                    const distFromCenter = playerPosInPlane.length();
-                    
-                    if (distFromCenter > object.userData.innerRadius - playerRadius && 
-                        distFromCenter < object.userData.outerRadius + playerRadius) {
-                        
-                        let normal, overlap;
-                        
-                        if (distFromCenter < object.userData.innerRadius) {
-                            normal = new THREE.Vector3(
-                                -playerPosInPlane.x / distFromCenter,
-                                0,
-                                -playerPosInPlane.y / distFromCenter
-                            );
-                            overlap = playerRadius - (object.userData.innerRadius - distFromCenter);
-                        } else if (distFromCenter > object.userData.outerRadius) {
-                            normal = new THREE.Vector3(
-                                playerPosInPlane.x / distFromCenter,
-                                0,
-                                playerPosInPlane.y / distFromCenter
-                            );
-                            overlap = playerRadius - (distFromCenter - object.userData.outerRadius);
-                        } else {
-                            normal = new THREE.Vector3(0, Math.sign(playerPosition.y - obstacleWorldPos.y), 0);
-                            overlap = playerRadius - distToRing;
-                        }
-                        
-                        const normalMatrix = new THREE.Matrix3().getNormalMatrix(object.matrixWorld);
-                        normal.applyMatrix3(normalMatrix).normalize();
-                        
-                        collisionResults.push({
-                            object: object,
-                            normal: normal,
-                            overlap: overlap,
-                            elasticity: object.userData.elasticity,
-                            mass: object.userData.mass,
-                            position: obstacleWorldPos.clone()
-                        });
-                    }
-                }
-            }
+            collider.object.updateMatrixWorld(true);
         }
-        
-        return collisionResults;
     }
 
     clearChunks() {

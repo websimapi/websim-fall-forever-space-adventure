@@ -215,6 +215,98 @@ export class Player {
         }
     }
 
+    handleCollisions(collisionResults) {
+        // Flash collision effect
+        this.showCollisionEffect();
+        
+        // Sort collisions by overlap (handle biggest penetrations first)
+        collisionResults.sort((a, b) => b.overlap - a.overlap);
+        
+        let totalImpulse = new THREE.Vector3(0, 0, 0);
+        let positionCorrected = false;
+        
+        // Process each collision
+        for (const collision of collisionResults) {
+            // Separate objects (resolve penetration) - only do this once
+            if (!positionCorrected) {
+                this.position.add(collision.normal.clone().multiplyScalar(collision.overlap));
+                positionCorrected = true;
+            }
+            
+            // Calculate relative velocity along the normal
+            const velocityAlongNormal = this.velocity.dot(collision.normal);
+            
+            // Only bounce if we're moving toward the object
+            if (velocityAlongNormal < 0) {
+                // Calculate impulse scalar
+                const combinedElasticity = (this.elasticity + collision.elasticity) / 2;
+                const combinedMass = this.mass + collision.mass;
+                const impulseScalar = -(1 + combinedElasticity) * velocityAlongNormal * 
+                                      (this.mass * collision.mass / combinedMass);
+                
+                // Calculate impulse vector
+                const impulse = collision.normal.clone().multiplyScalar(impulseScalar);
+                
+                // Accumulate impulses
+                totalImpulse.add(impulse.divideScalar(this.mass));
+                
+                // Apply damage based on impact strength (if not invulnerable)
+                if (this.invulnerableTime <= 0) {
+                    // Higher damage for stronger impacts
+                    const impactSpeed = Math.abs(velocityAlongNormal);
+                    const damage = Math.min(impactSpeed * 15, 25);
+                    
+                    if (damage > 5) {  // Only apply damage for significant impacts
+                        this.health -= damage;
+                        this.invulnerableTime = 30; // Frames of invulnerability
+                        
+                        // Add impact visual feedback
+                        this.addImpactEffect(collision.position, impactSpeed);
+                    }
+                }
+            }
+        }
+        
+        // Apply accumulated impulse to velocity
+        this.velocity.add(totalImpulse);
+    }
+    
+    addImpactEffect(position, strength) {
+        // Create a flash at the impact point
+        const impactGeometry = new THREE.SphereGeometry(strength * 0.2, 8, 8);
+        const impactMaterial = new THREE.MeshBasicMaterial({
+            color: 0xffff00,
+            transparent: true,
+            opacity: 0.8
+        });
+        
+        const impact = new THREE.Mesh(impactGeometry, impactMaterial);
+        impact.position.copy(position);
+        this.scene.add(impact);
+        
+        // Animate and remove the impact effect
+        let size = 1.0;
+        let opacity = 0.8;
+        
+        const animateImpact = () => {
+            size *= 1.1;
+            opacity -= 0.05;
+            
+            impact.scale.set(size, size, size);
+            impact.material.opacity = opacity;
+            
+            if (opacity > 0) {
+                requestAnimationFrame(animateImpact);
+            } else {
+                this.scene.remove(impact);
+                impact.geometry.dispose();
+                impact.material.dispose();
+            }
+        };
+        
+        requestAnimationFrame(animateImpact);
+    }
+    
     update(fallSpeed, collisionResults) {
         // Reset acceleration
         this.acceleration.set(0, 0, 0);
@@ -280,44 +372,6 @@ export class Player {
         // Decrease invulnerable time
         if (this.invulnerableTime > 0) {
             this.invulnerableTime--;
-        }
-    }
-    
-    handleCollisions(collisionResults) {
-        // Flash collision effect
-        this.showCollisionEffect();
-        
-        // Sort collisions by overlap (handle biggest penetrations first)
-        collisionResults.sort((a, b) => b.overlap - a.overlap);
-        
-        // Process each collision
-        for (const collision of collisionResults) {
-            // Separate objects (resolve penetration)
-            this.position.add(collision.normal.clone().multiplyScalar(collision.overlap));
-            
-            // Calculate relative velocity along the normal
-            const relativeVelocity = this.velocity.clone();
-            const velocityAlongNormal = relativeVelocity.dot(collision.normal);
-            
-            // Only bounce if we're moving toward the object
-            if (velocityAlongNormal < 0) {
-                // Calculate impulse scalar
-                const combinedElasticity = (this.elasticity + collision.elasticity) / 2;
-                const combinedMass = this.mass + collision.mass;
-                const impulseScalar = -(1 + combinedElasticity) * velocityAlongNormal * 
-                                      (this.mass * collision.mass / combinedMass);
-                
-                // Apply impulse
-                const impulse = collision.normal.clone().multiplyScalar(impulseScalar);
-                this.velocity.add(impulse.divideScalar(this.mass));
-                
-                // Damage player based on impact strength
-                if (this.invulnerableTime <= 0) {
-                    const damage = Math.min(Math.abs(velocityAlongNormal) * 10, 20);
-                    this.health -= damage;
-                    this.invulnerableTime = 30; // Frames of invulnerability
-                }
-            }
         }
     }
     
