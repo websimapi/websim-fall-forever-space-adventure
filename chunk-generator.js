@@ -294,45 +294,56 @@ export class ChunkGenerator {
         chunk.add(particles);
     }
 
-    checkCollisions(playerPosition, playerRadius, playerVelocity) {
+    checkCollisions(playerPosition, playerRadius, playerVelocity, fallSpeed) {
         const collisionResults = [];
-        // Get speed magnitude for swept collision detection
-        const playerSpeed = playerVelocity.length() + (playerVelocity.y || 0); // Add fall speed
-        
+        const fallVec = new THREE.Vector3(0, -fallSpeed * 0.1, 0);
         for (const collider of this.colliders) {
             const object = collider.object;
             // Get updated world position from the object directly
             const obstacleWorldPos = collider.getWorldPosition();
             
-            // Skip objects that are too far away for optimization
-            const roughDistance = playerPosition.distanceTo(obstacleWorldPos);
-            const maxCheckDistance = playerRadius + 
-                (object.userData.radius || object.userData.outerRadius || 20) + 
-                (playerSpeed * 2); // Include velocity in distance check
-                
-            if (roughDistance > maxCheckDistance) continue;
-            
-            // Sweep test parameters for high-speed collision detection
-            // Calculate expanded collision radius based on velocity
-            const sweepRadius = playerRadius + Math.min(playerSpeed * 0.5, playerRadius * 2);
-            
             if (object.userData.type === 'obstacle') {
-                // Use expanded radius for initial check to catch high-speed collisions
-                const distance = playerPosition.distanceTo(obstacleWorldPos);
-                const expandedRadius = sweepRadius + object.userData.radius;
-                
-                if (distance < expandedRadius) {
-                    // If potential collision, do a more precise check
-                    // Calculate time of impact using ray casting approach
-                    const dirToObstacle = new THREE.Vector3().subVectors(obstacleWorldPos, playerPosition).normalize();
-                    const velocityAlign = playerVelocity.dot(dirToObstacle);
-                    
-                    // Only consider if we're moving toward the obstacle
-                    if (velocityAlign < 0 || distance < playerRadius + object.userData.radius) {
-                        const combinedRadius = playerRadius + object.userData.radius;
+                // Continuous collision detection for fast-moving objects
+                const combinedRadius = playerRadius + object.userData.radius;
+                const nextPos = playerPosition.clone().add(playerVelocity).add(fallVec);
+                const dir = nextPos.clone().sub(playerPosition);
+                const oc = playerPosition.clone().sub(obstacleWorldPos);
+                const a = dir.dot(dir);
+                let collided = false;
+                if (a > 0) {
+                    const b = 2 * dir.dot(oc);
+                    const c = oc.dot(oc) - combinedRadius * combinedRadius;
+                    const discriminant = b * b - 4 * a * c;
+                    if (discriminant >= 0) {
+                        const sqrtDisc = Math.sqrt(discriminant);
+                        const t1 = (-b - sqrtDisc) / (2 * a);
+                        const t2 = (-b + sqrtDisc) / (2 * a);
+                        let t = null;
+                        if (t1 >= 0 && t1 <= 1) t = t1;
+                        else if (t2 >= 0 && t2 <= 1) t = t2;
+                        if (t !== null) {
+                            const collisionPoint = playerPosition.clone().add(dir.clone().multiplyScalar(t));
+                            const normal = collisionPoint.clone().sub(obstacleWorldPos).normalize();
+                            const overlap = combinedRadius - collisionPoint.distanceTo(obstacleWorldPos);
+                            collisionResults.push({
+                                object: object,
+                                normal: normal,
+                                overlap: overlap > 0 ? overlap : 0,
+                                elasticity: object.userData.elasticity,
+                                mass: object.userData.mass,
+                                position: obstacleWorldPos.clone(),
+                                relativeVelocity: playerVelocity.clone()
+                            });
+                            collided = true;
+                        }
+                    }
+                }
+                // Fallback to discrete if no CCD hit
+                if (!collided) {
+                    const distance = playerPosition.distanceTo(obstacleWorldPos);
+                    if (distance < combinedRadius) {
+                        const normal = playerPosition.clone().sub(obstacleWorldPos).normalize();
                         const overlap = combinedRadius - distance;
-                        const normal = new THREE.Vector3().subVectors(playerPosition, obstacleWorldPos).normalize();
-                        
                         collisionResults.push({
                             object: object,
                             normal: normal,
@@ -346,38 +357,24 @@ export class ChunkGenerator {
                 }
             } 
             else if (object.userData.type === 'tunnel') {
-                // Use swept collision detection for tunnels
+                // Create a world-to-local matrix for the tunnel
                 const tunnelMatrix = new THREE.Matrix4();
                 object.updateWorldMatrix(true, false);
                 tunnelMatrix.copy(object.matrixWorld).invert();
                 
-                // Transform player position and velocity to tunnel's local space
+                // Transform player position to local space of tunnel
                 const localPos = playerPosition.clone().applyMatrix4(tunnelMatrix);
-                const localVel = playerVelocity.clone();
-                localVel.applyMatrix4(new THREE.Matrix4().extractRotation(tunnelMatrix));
                 
-                // Extended radius for sweep test
-                const extendedRadius = playerRadius + Math.min(playerSpeed * 0.5, playerRadius);
-                
-                // Check if player is within or approaching the height of the cylinder
-                if (Math.abs(localPos.y) <= (object.userData.height / 2 + extendedRadius)) {
+                // Check if player is within the height of the cylinder
+                if (Math.abs(localPos.y) <= object.userData.height / 2) {
                     // Calculate distance to cylinder axis
                     const radialDist = Math.sqrt(localPos.x * localPos.x + localPos.z * localPos.z);
                     
-                    // Calculate radial velocity (velocity toward/away from cylinder axis)
-                    const radialVel = localVel.x * (localPos.x / radialDist) + 
-                                     localVel.z * (localPos.z / radialDist);
-                    
                     // For tunnel, we need to check both inside and outside collisions
-                    const approachingWall = (radialDist < object.userData.radius && radialVel < 0) ||
-                                           (radialDist > object.userData.radius && radialVel > 0);
-                    
                     const insideCollision = radialDist + playerRadius > object.userData.radius;
                     const outsideCollision = object.userData.radius > radialDist - playerRadius;
                     
-                    if ((insideCollision && outsideCollision) || 
-                        (Math.abs(radialDist - object.userData.radius) < extendedRadius && approachingWall)) {
-                        
+                    if (insideCollision && outsideCollision) {
                         // Calculate normal in local space (pointing away from cylinder wall)
                         const normalLocal = new THREE.Vector3(localPos.x, 0, localPos.z);
                         
@@ -393,12 +390,12 @@ export class ChunkGenerator {
                             normalLocal.negate();
                         }
                         
-                        // Transform normal to world space
+                        // Transform normal to world space (using only rotation part of matrix)
                         const normalWorld = normalLocal.clone();
                         const rotMatrix = new THREE.Matrix4().extractRotation(object.matrixWorld);
                         normalWorld.applyMatrix4(rotMatrix);
                         
-                        // Calculate overlap
+                        // Calculate overlap (distance to tunnel wall)
                         const overlap = Math.abs(radialDist - object.userData.radius) + playerRadius;
                         
                         collisionResults.push({
@@ -414,39 +411,34 @@ export class ChunkGenerator {
                 }
             }
             else if (object.userData.type === 'ring') {
-                // Use swept collision detection for rings
+                // Create a world-to-local matrix for the ring
                 const ringMatrix = new THREE.Matrix4();
                 object.updateWorldMatrix(true, false);
                 ringMatrix.copy(object.matrixWorld).invert();
                 
                 // Transform player position to ring's local space
                 const localPos = playerPosition.clone().applyMatrix4(ringMatrix);
-                const localVel = playerVelocity.clone();
-                localVel.applyMatrix4(new THREE.Matrix4().extractRotation(ringMatrix));
                 
-                // Distance to ring plane and extended check distance
+                // Distance to ring plane (Y-axis in local space)
                 const distToPlane = Math.abs(localPos.y);
-                const approachingPlane = (localPos.y > 0 && localVel.y < 0) || 
-                                         (localPos.y < 0 && localVel.y > 0);
-                const extendedCheckDist = playerRadius + Math.min(playerSpeed * 0.3, playerRadius);
                 
                 // Radial distance from center in XZ plane
                 const radialDist = Math.sqrt(localPos.x * localPos.x + localPos.z * localPos.z);
+                
+                // Three possible collision types:
+                // 1. Collision with inner edge of ring
+                // 2. Collision with outer edge of ring
+                // 3. Collision with flat face of ring
                 
                 let collision = false;
                 let normal = new THREE.Vector3();
                 let overlap = 0;
                 
-                // Expand checks for high-speed collisions
-                // Check collision with ring plane
-                if (distToPlane < extendedCheckDist && 
-                    (approachingPlane || distToPlane < playerRadius)) {
-                    
-                    // Check if player is between inner and outer radii (with buffer)
-                    const edgeBuffer = Math.min(playerSpeed * 0.2, playerRadius * 0.5);
-                    if (radialDist + playerRadius + edgeBuffer > object.userData.innerRadius && 
-                        radialDist - playerRadius - edgeBuffer < object.userData.outerRadius) {
-                        
+                // Check collision with ring plane (if near it and within the ring radius bounds)
+                if (distToPlane < playerRadius) {
+                    // Check if player is between inner and outer radii (or close enough to edge)
+                    if (radialDist + playerRadius > object.userData.innerRadius && 
+                        radialDist - playerRadius < object.userData.outerRadius) {
                         collision = true;
                         
                         // Normal is along Y axis
@@ -456,63 +448,39 @@ export class ChunkGenerator {
                 }
                 
                 // Check collision with inner ring edge
-                if (!collision) {
-                    const innerEdgeDist = Math.abs(radialDist - object.userData.innerRadius);
-                    if (innerEdgeDist < extendedCheckDist && distToPlane < extendedCheckDist) {
-                        // Calculate radial velocity component
-                        const radialDir = new THREE.Vector3(localPos.x, 0, localPos.z).normalize();
-                        const radialVel = localVel.dot(radialDir);
+                if (!collision && Math.abs(radialDist - object.userData.innerRadius) < playerRadius) {
+                    if (distToPlane < playerRadius) {
+                        collision = true;
                         
-                        // Check if approaching the edge or already penetrating
-                        const approachingEdge = (radialDist < object.userData.innerRadius && radialVel > 0) ||
-                                              (radialDist > object.userData.innerRadius && radialVel < 0);
-                                              
-                        if (approachingEdge || innerEdgeDist < playerRadius) {
-                            collision = true;
-                            
-                            // Normal points outward from inner edge
+                        // Normal points outward from inner edge
+                        if (radialDist < object.userData.innerRadius) {
+                            // Player is inside the hole
                             normal.set(localPos.x, 0, localPos.z).normalize();
-                            if (radialDist < object.userData.innerRadius) {
-                                // Player is inside the hole
-                                // normal is already correct
-                            } else {
-                                // Player is in the ring area
-                                normal.negate();
-                            }
-                            
-                            overlap = playerRadius - innerEdgeDist;
+                        } else {
+                            // Player is in the ring area
+                            normal.set(-localPos.x, 0, -localPos.z).normalize();
                         }
+                        
+                        overlap = playerRadius - Math.abs(radialDist - object.userData.innerRadius);
                     }
                 }
                 
                 // Check collision with outer ring edge
-                if (!collision) {
-                    const outerEdgeDist = Math.abs(radialDist - object.userData.outerRadius);
-                    if (outerEdgeDist < extendedCheckDist && distToPlane < extendedCheckDist) {
-                        // Calculate radial velocity component
-                        const radialDir = new THREE.Vector3(localPos.x, 0, localPos.z).normalize();
-                        const radialVel = localVel.dot(radialDir);
+                if (!collision && Math.abs(radialDist - object.userData.outerRadius) < playerRadius) {
+                    if (distToPlane < playerRadius) {
+                        collision = true;
                         
-                        // Check if approaching the edge or already penetrating
-                        const approachingEdge = (radialDist < object.userData.outerRadius && radialVel > 0) ||
-                                              (radialDist > object.userData.outerRadius && radialVel < 0);
-                                              
-                        if (approachingEdge || outerEdgeDist < playerRadius) {
-                            collision = true;
-                            
-                            // Normal points outward from outer edge
+                        // Normal points outward from outer edge
+                        if (radialDist > object.userData.outerRadius) {
+                            // Player is outside the ring
                             normal.set(localPos.x, 0, localPos.z).normalize();
-                            if (radialDist > object.userData.outerRadius) {
-                                // Player is outside the ring
-                                // normal is already correct
-                            } else {
-                                // Player is in the ring area
-                                normal.negate();
-                            }
-                            
-                            normal.negate(); // Reverse direction for outer edge
-                            overlap = playerRadius - outerEdgeDist;
+                        } else {
+                            // Player is in the ring area
+                            normal.set(-localPos.x, 0, -localPos.z).normalize();
                         }
+                        
+                        normal.negate();  // Reverse direction for outer edge
+                        overlap = playerRadius - Math.abs(radialDist - object.userData.outerRadius);
                     }
                 }
                 
@@ -534,31 +502,54 @@ export class ChunkGenerator {
                 }
             }
             else if (object.userData.type === 'debris-field') {
-                // Enhanced debris field collision detection
-                const expandedRadius = object.userData.radius + sweepRadius;
-                const distance = playerPosition.distanceTo(obstacleWorldPos);
-                
-                if (distance < expandedRadius) {
-                    // Then check individual debris pieces
+                // CCD + discrete for debris pieces
+                const nextPos = playerPosition.clone().add(playerVelocity).add(fallVec);
+                const dir = nextPos.clone().sub(playerPosition);
+                const boundsRadius = object.userData.radius + playerRadius;
+                if (dir.dot(dir) > 0 &&
+                    (playerPosition.distanceTo(obstacleWorldPos) < boundsRadius ||
+                     nextPos.distanceTo(obstacleWorldPos) < boundsRadius)) {
                     for (let i = 0; i < object.children.length; i++) {
                         const debris = object.children[i];
                         const debrisWorldPos = new THREE.Vector3();
                         debris.getWorldPosition(debrisWorldPos);
-                        
-                        const debrisDistance = playerPosition.distanceTo(debrisWorldPos);
-                        const expandedDebrisRadius = debris.userData.radius + sweepRadius;
-                        
-                        if (debrisDistance < expandedDebrisRadius) {
-                            // Calculate direction of approach
-                            const dirToDebris = new THREE.Vector3().subVectors(debrisWorldPos, playerPosition).normalize();
-                            const velocityAlign = playerVelocity.dot(dirToDebris);
-                            
-                            // Only consider if we're moving toward the debris or already overlapping
-                            const combinedRadius = playerRadius + debris.userData.radius;
-                            if (velocityAlign < 0 || debrisDistance < combinedRadius) {
-                                const normal = new THREE.Vector3().subVectors(playerPosition, debrisWorldPos).normalize();
+                        const combinedRadius = playerRadius + debris.userData.radius;
+                        const oc = playerPosition.clone().sub(debrisWorldPos);
+                        const a = dir.dot(dir);
+                        let collided = false;
+                        if (a > 0) {
+                            const b = 2 * dir.dot(oc);
+                            const c = oc.dot(oc) - combinedRadius * combinedRadius;
+                            const discriminant = b * b - 4 * a * c;
+                            if (discriminant >= 0) {
+                                const sqrtDisc = Math.sqrt(discriminant);
+                                const t1 = (-b - sqrtDisc) / (2 * a);
+                                const t2 = (-b + sqrtDisc) / (2 * a);
+                                let t = null;
+                                if (t1 >= 0 && t1 <= 1) t = t1;
+                                else if (t2 >= 0 && t2 <= 1) t = t2;
+                                if (t !== null) {
+                                    const collisionPoint = playerPosition.clone().add(dir.clone().multiplyScalar(t));
+                                    const normal = collisionPoint.clone().sub(debrisWorldPos).normalize();
+                                    const overlap = combinedRadius - collisionPoint.distanceTo(debrisWorldPos);
+                                    collisionResults.push({
+                                        object: debris,
+                                        normal: normal,
+                                        overlap: overlap > 0 ? overlap : 0,
+                                        elasticity: debris.userData.elasticity,
+                                        mass: debris.userData.mass,
+                                        position: debrisWorldPos.clone(),
+                                        relativeVelocity: playerVelocity.clone()
+                                    });
+                                    collided = true;
+                                }
+                            }
+                        }
+                        if (!collided) {
+                            const debrisDistance = playerPosition.distanceTo(debrisWorldPos);
+                            if (debrisDistance < combinedRadius) {
+                                const normal = playerPosition.clone().sub(debrisWorldPos).normalize();
                                 const overlap = combinedRadius - debrisDistance;
-                                
                                 collisionResults.push({
                                     object: debris,
                                     normal: normal,
@@ -577,7 +568,7 @@ export class ChunkGenerator {
         
         return collisionResults;
     }
-    
+
     update(playerY) {
         const lowestChunk = this.chunks.reduce(
             (lowest, chunk) => chunk.position < lowest.position ? chunk : lowest, 

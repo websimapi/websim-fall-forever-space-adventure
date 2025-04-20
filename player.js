@@ -238,16 +238,11 @@ export class Player {
             
             // Only bounce if we're moving toward the object
             if (velocityAlongNormal < 0) {
-                // Calculate impulse scalar - scale with velocity to better handle high speeds
+                // Calculate impulse scalar
                 const combinedElasticity = (this.elasticity + collision.elasticity) / 2;
                 const combinedMass = this.mass + collision.mass;
-                const impactSpeed = Math.abs(velocityAlongNormal);
-                
-                // Scale impulse based on speed - higher speeds get more impulse reduction
-                // to prevent extreme bouncing at high velocities
-                const speedDamping = Math.min(1.0, 5.0 / impactSpeed);
-                const impulseScalar = -(1 + combinedElasticity * speedDamping) * velocityAlongNormal * 
-                                    (this.mass * collision.mass / combinedMass);
+                const impulseScalar = -(1 + combinedElasticity) * velocityAlongNormal * 
+                                      (this.mass * collision.mass / combinedMass);
                 
                 // Calculate impulse vector
                 const impulse = collision.normal.clone().multiplyScalar(impulseScalar);
@@ -257,7 +252,8 @@ export class Player {
                 
                 // Apply damage based on impact strength (if not invulnerable)
                 if (this.invulnerableTime <= 0) {
-                    // Higher damage for stronger impacts, with a cap for very high speeds
+                    // Higher damage for stronger impacts
+                    const impactSpeed = Math.abs(velocityAlongNormal);
                     const damage = Math.min(impactSpeed * 15, 25);
                     
                     if (damage > 5) {  // Only apply damage for significant impacts
@@ -325,32 +321,25 @@ export class Player {
         if (this.controls.forward) this.acceleration.z -= moveSpeed;
         if (this.controls.backward) this.acceleration.z += moveSpeed;
         
-        // For high speeds, perform sub-step physics updates for better collision detection
-        const numSubSteps = Math.max(1, Math.ceil(fallSpeed / 10));
-        const subDt = 1.0 / numSubSteps;
-        
-        for (let step = 0; step < numSubSteps; step++) {
-            // Update velocity with acceleration and damping (scaled by sub-step)
-            this.velocity.add(this.acceleration.clone().multiplyScalar(subDt));
-            this.velocity.multiplyScalar(Math.pow(this.damping, subDt));
-            
-            // Handle collision response (if any)
-            if (collisionResults && collisionResults.length > 0 && step === 0) {
-                this.handleCollisions(collisionResults);
-            }
-            
-            // Limit max velocity
-            if (this.velocity.length() > this.maxVelocity) {
-                this.velocity.normalize().multiplyScalar(this.maxVelocity);
-            }
-            
-            // Update position based on velocity (scaled by sub-step)
-            const velocityStep = this.velocity.clone().multiplyScalar(subDt);
-            this.position.add(velocityStep);
-            
-            // Fall down (scaled by sub-step)
-            this.position.y -= fallSpeed * 0.1 * subDt;
+        // Handle collision response
+        if (collisionResults && collisionResults.length > 0) {
+            this.handleCollisions(collisionResults);
         }
+        
+        // Update velocity with acceleration and damping
+        this.velocity.add(this.acceleration);
+        this.velocity.multiplyScalar(this.damping);
+        
+        // Limit max velocity
+        if (this.velocity.length() > this.maxVelocity) {
+            this.velocity.normalize().multiplyScalar(this.maxVelocity);
+        }
+        
+        // Update position based on velocity
+        this.position.add(this.velocity);
+        
+        // Fall down
+        this.position.y -= fallSpeed * 0.1;
         
         // Update model position
         this.model.position.copy(this.position);

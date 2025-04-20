@@ -197,11 +197,12 @@ class Game {
             this.healthBar.style.backgroundColor = '#f00';
         }
         
-        // Check for collisions - pass in fall speed for prediction
+        // Check for collisions (with fast‐moving continuous detection)
         const collisionResults = this.chunkGenerator.checkCollisions(
             this.player.getPosition(),
             this.player.getRadius(),
-            this.player.getVelocity()
+            this.player.getVelocity(),
+            this.speed
         );
         
         // Update player with collision results
