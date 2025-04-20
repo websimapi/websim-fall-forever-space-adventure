@@ -25,11 +25,22 @@ export class Player {
         this.damping = 0.92; // Air resistance
         this.maxVelocity = 1.0;
         
+        // Add collision properties
+        this.isInvulnerable = false;
+        this.invulnerabilityTime = 1000; // ms
+        this.collisionSlowdown = 0.5; // 50% speed reduction on hit
+        this.collisionRecoveryRate = 0.02; // How fast speed recovers
+        this.collisionRadius = 1.0;
+        this.currentSpeedMultiplier = 1.0;
+        
         // Create player spaceship
         this.createPlayerModel();
         
         // Particle trail effect
         this.createParticleTrail();
+        
+        // Add collision feedback effect
+        this.createCollisionEffect();
     }
 
     createPlayerModel() {
@@ -135,6 +146,19 @@ export class Player {
         this.particleLifetimes = lifetimes;
     }
 
+    createCollisionEffect() {
+        // Create a sphere to show collision radius
+        const collisionGeometry = new THREE.SphereGeometry(this.collisionRadius, 16, 16);
+        const collisionMaterial = new THREE.MeshBasicMaterial({
+            color: 0xff0000,
+            transparent: true,
+            opacity: 0,
+            wireframe: true
+        });
+        this.collisionSphere = new THREE.Mesh(collisionGeometry, collisionMaterial);
+        this.model.add(this.collisionSphere);
+    }
+
     handleKeyDown(event) {
         switch (event.key) {
             case 'ArrowLeft':
@@ -191,6 +215,55 @@ export class Player {
         }
     }
 
+    handleCollision() {
+        if (!this.isInvulnerable) {
+            // Apply slowdown
+            this.currentSpeedMultiplier = this.collisionSlowdown;
+            
+            // Make player invulnerable briefly
+            this.isInvulnerable = true;
+            
+            // Visual feedback
+            this.showCollisionEffect();
+            
+            // Reset invulnerability after delay
+            setTimeout(() => {
+                this.isInvulnerable = false;
+            }, this.invulnerabilityTime);
+        }
+    }
+
+    showCollisionEffect() {
+        // Flash the collision sphere
+        const flashDuration = 200;
+        const flashCount = 3;
+        
+        const flash = (count) => {
+            if (count <= 0) {
+                this.collisionSphere.material.opacity = 0;
+                return;
+            }
+            
+            this.collisionSphere.material.opacity = 0.5;
+            setTimeout(() => {
+                this.collisionSphere.material.opacity = 0;
+                setTimeout(() => flash(count - 1), flashDuration);
+            }, flashDuration);
+        };
+        
+        flash(flashCount);
+        
+        // Make ship model flash red
+        this.model.traverse((child) => {
+            if (child.material) {
+                child.material.emissive = new THREE.Color(0xff0000);
+                setTimeout(() => {
+                    child.material.emissive = child.material.originalEmissive || new THREE.Color(0x000000);
+                }, this.invulnerabilityTime);
+            }
+        });
+    }
+
     update(fallSpeed) {
         // Reset acceleration
         this.acceleration.set(0, 0, 0);
@@ -213,6 +286,17 @@ export class Player {
         if (this.velocity.length() > this.maxVelocity) {
             this.velocity.normalize().multiplyScalar(this.maxVelocity);
         }
+        
+        // Gradually recover speed after collision
+        if (this.currentSpeedMultiplier < 1.0) {
+            this.currentSpeedMultiplier = Math.min(
+                1.0, 
+                this.currentSpeedMultiplier + this.collisionRecoveryRate
+            );
+        }
+        
+        // Apply speed multiplier to movement
+        this.velocity.multiplyScalar(this.currentSpeedMultiplier);
         
         // Update position based on velocity
         this.position.add(this.velocity);
@@ -284,6 +368,14 @@ export class Player {
 
     getPosition() {
         return this.position;
+    }
+
+    getCollisionRadius() {
+        return this.collisionRadius;
+    }
+
+    isCurrentlyInvulnerable() {
+        return this.isInvulnerable;
     }
 
     reset() {

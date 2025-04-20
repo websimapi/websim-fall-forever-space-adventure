@@ -133,8 +133,19 @@ class Game {
     updateGame() {
         if (!this.gameActive) return;
 
-        // Increase speed over time (with a maximum)
-        this.speed = Math.min(this.speed + this.acceleration, this.maxSpeed);
+        // Check for collisions before updating position
+        if (this.chunkGenerator.checkCollisions(this.player.getPosition(), this.player.getCollisionRadius())) {
+            if (!this.player.isCurrentlyInvulnerable()) {
+                this.player.handleCollision();
+                // Adjust game speed based on player's speed multiplier
+                this.speed *= this.player.currentSpeedMultiplier;
+            }
+        }
+        
+        // Increase speed over time (with a maximum) if not recently collided
+        if (this.player.currentSpeedMultiplier > 0.9) {
+            this.speed = Math.min(this.speed + this.acceleration, this.maxSpeed);
+        }
         
         // Update distance
         this.distance += this.speed * 0.01;
@@ -143,14 +154,8 @@ class Game {
         this.scoreElement.textContent = `Distance: ${Math.floor(this.distance).toLocaleString()} light-years`;
         this.speedElement.textContent = `Speed: ${Math.floor(this.speed * 1000).toLocaleString()} km/s`;
         
-        // Update player and check collisions
+        // Update player 
         this.player.update(this.speed);
-        
-        // Check for collisions
-        if (this.chunkGenerator.checkCollisions(this.player.getPosition(), 1)) {
-            this.gameOver();
-            return;
-        }
         
         // Generate and update chunks based on player position
         this.chunkGenerator.update(this.player.getPosition().y);

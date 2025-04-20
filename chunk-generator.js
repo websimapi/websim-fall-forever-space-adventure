@@ -260,55 +260,52 @@ export class ChunkGenerator {
     }
 
     checkCollisions(playerPosition, playerRadius) {
+        let collisionDetected = false;
+        
         // For each chunk, check if player collides with any obstacle
         for (const chunk of this.chunks) {
-            // Convert player position to local chunk space
             const localPlayerPosition = new THREE.Vector3(
                 playerPosition.x,
                 playerPosition.y - chunk.position,
                 playerPosition.z
             );
             
-            // Check collision with each obstacle in the chunk
             chunk.group.traverse((object) => {
-                if (object.userData.type === 'obstacle') {
-                    const obstacleWorldPos = new THREE.Vector3();
-                    object.getWorldPosition(obstacleWorldPos);
-                    
-                    const distance = localPlayerPosition.distanceTo(obstacleWorldPos);
-                    if (distance < (playerRadius + object.userData.radius)) {
-                        return true;
-                    }
-                }
-                else if (object.userData.type === 'tunnel') {
-                    // Convert player to tunnel's local space for cylinder collision detection
-                    const tunnelWorldPos = new THREE.Vector3();
-                    object.getWorldPosition(tunnelWorldPos);
-                    
-                    // Check if player is inside the tunnel's walls
-                    const localPlayerInTunnel = new THREE.Vector3().copy(localPlayerPosition).sub(tunnelWorldPos);
-                    
-                    // Transform to object's local coordinates
-                    object.worldToLocal(localPlayerInTunnel);
-                    
-                    // Check if within height bounds
-                    if (Math.abs(localPlayerInTunnel.y) <= object.userData.height / 2) {
-                        // Check radial distance
-                        const radialDist = Math.sqrt(
-                            localPlayerInTunnel.x * localPlayerInTunnel.x + 
-                            localPlayerInTunnel.z * localPlayerInTunnel.z
-                        );
-                        
-                        // If player is too close to the tunnel wall
-                        if (Math.abs(radialDist - object.userData.radius) < playerRadius) {
-                            return true;
+                if (!object.userData.type) return;
+                
+                const obstacleWorldPos = new THREE.Vector3();
+                object.getWorldPosition(obstacleWorldPos);
+                
+                switch (object.userData.type) {
+                    case 'obstacle':
+                        const distance = localPlayerPosition.distanceTo(obstacleWorldPos);
+                        if (distance < (playerRadius + object.userData.radius)) {
+                            collisionDetected = true;
                         }
-                    }
+                        break;
+                        
+                    case 'tunnel':
+                        const localPlayerInTunnel = new THREE.Vector3()
+                            .copy(localPlayerPosition)
+                            .sub(obstacleWorldPos);
+                        object.worldToLocal(localPlayerInTunnel);
+                        
+                        if (Math.abs(localPlayerInTunnel.y) <= object.userData.height / 2) {
+                            const radialDist = Math.sqrt(
+                                localPlayerInTunnel.x * localPlayerInTunnel.x + 
+                                localPlayerInTunnel.z * localPlayerInTunnel.z
+                            );
+                            
+                            if (Math.abs(radialDist - object.userData.radius) < playerRadius) {
+                                collisionDetected = true;
+                            }
+                        }
+                        break;
                 }
             });
         }
         
-        return false;
+        return collisionDetected;
     }
 
     clearChunks() {
@@ -319,4 +316,3 @@ export class ChunkGenerator {
         this.chunks = [];
     }
 }
-
