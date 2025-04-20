@@ -310,13 +310,18 @@ export class ChunkGenerator {
                     const normal = new THREE.Vector3().subVectors(playerPosition, obstacleWorldPos).normalize();
                     const overlap = combinedRadius - distance;
                     
+                    // Calculate precise contact point
+                    const contactPoint = playerPosition.clone().sub(
+                        normal.clone().multiplyScalar(playerRadius)
+                    );
+                    
                     collisionResults.push({
                         object: object,
                         normal: normal,
                         overlap: overlap,
                         elasticity: object.userData.elasticity,
                         mass: object.userData.mass,
-                        position: obstacleWorldPos.clone(),
+                        position: contactPoint.clone(),
                         relativeVelocity: playerVelocity.clone()
                     });
                 }
@@ -349,13 +354,18 @@ export class ChunkGenerator {
                         const normalWorld = normalLocal.clone()
                             .applyMatrix4(new THREE.Matrix4().extractRotation(tunnelMatrix));
                         
+                        // Calculate contact point
+                        const contactPoint = playerPosition.clone().sub(
+                            normalWorld.clone().multiplyScalar(playerRadius - distToWall/2)
+                        );
+                        
                         collisionResults.push({
                             object: object,
                             normal: normalWorld,
                             overlap: playerRadius - distToWall,
                             elasticity: object.userData.elasticity,
                             mass: object.userData.mass,
-                            position: obstacleWorldPos.clone(),
+                            position: contactPoint,
                             relativeVelocity: playerVelocity.clone()
                         });
                     }

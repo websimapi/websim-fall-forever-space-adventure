@@ -31,6 +31,7 @@ export class Player {
         this.elasticity = 0.5; // Bounciness factor
         this.health = 100;
         this.invulnerableTime = 0;
+        this.friction = 0.2; // Added friction coefficient for tangential forces
         
         // Create player spaceship
         this.createPlayerModel();
@@ -227,9 +228,11 @@ export class Player {
         
         // Process each collision
         for (const collision of collisionResults) {
-            // Separate objects (resolve penetration) - only do this once
+            // Separate objects (resolve penetration) - apply position correction with a slight buffer
             if (!positionCorrected) {
-                this.position.add(collision.normal.clone().multiplyScalar(collision.overlap));
+                // Apply a more aggressive position correction to prevent tunneling
+                const separationVector = collision.normal.clone().multiplyScalar(collision.overlap * 1.1);
+                this.position.add(separationVector);
                 positionCorrected = true;
             }
             
@@ -238,7 +241,10 @@ export class Player {
             
             // Only bounce if we're moving toward the object
             if (velocityAlongNormal < 0) {
-                // Calculate impulse scalar
+                // Calculate impact velocity for collision response
+                const impactSpeed = Math.abs(velocityAlongNormal);
+                
+                // Calculate impulse scalar using physically-based formula
                 const combinedElasticity = (this.elasticity + collision.elasticity) / 2;
                 const combinedMass = this.mass + collision.mass;
                 const impulseScalar = -(1 + combinedElasticity) * velocityAlongNormal * 
@@ -247,20 +253,26 @@ export class Player {
                 // Calculate impulse vector
                 const impulse = collision.normal.clone().multiplyScalar(impulseScalar);
                 
-                // Accumulate impulses
+                // Apply tangential friction forces
+                const tangent = this.calculateTangentialVector(collision.normal, this.velocity);
+                if (tangent.lengthSq() > 0.0001) {
+                    const frictionImpulse = tangent.multiplyScalar(-this.friction * impulseScalar);
+                    impulse.add(frictionImpulse);
+                }
+                
+                // Accumulate impulses, scaled by inverse mass
                 totalImpulse.add(impulse.divideScalar(this.mass));
                 
                 // Apply damage based on impact strength (if not invulnerable)
                 if (this.invulnerableTime <= 0) {
                     // Higher damage for stronger impacts
-                    const impactSpeed = Math.abs(velocityAlongNormal);
                     const damage = Math.min(impactSpeed * 15, 25);
                     
                     if (damage > 5) {  // Only apply damage for significant impacts
                         this.health -= damage;
                         this.invulnerableTime = 30; // Frames of invulnerability
                         
-                        // Add impact visual feedback
+                        // Add impact visual feedback with strength relative to impact
                         this.addImpactEffect(collision.position, impactSpeed);
                     }
                 }
@@ -269,6 +281,43 @@ export class Player {
         
         // Apply accumulated impulse to velocity
         this.velocity.add(totalImpulse);
+        
+        // Add screen shake effect for strong collisions
+        if (totalImpulse.length() > 0.5) {
+            this.addScreenShake(totalImpulse.length());
+        }
+    }
+    
+    calculateTangentialVector(normal, velocity) {
+        // Calculate tangential component of velocity (for friction)
+        // vt = v - (v·n)n
+        const normalVelocity = normal.clone().multiplyScalar(velocity.dot(normal));
+        return velocity.clone().sub(normalVelocity).normalize();
+    }
+    
+    addScreenShake(intensity) {
+        // Add camera shake effect based on collision intensity
+        const shakeAmount = Math.min(intensity * 0.1, 0.5);
+        const duration = Math.min(intensity * 10, 20);
+        
+        let frames = 0;
+        const shake = () => {
+            if (frames > duration) return;
+            
+            const damping = 1 - (frames / duration);
+            const offsetX = (Math.random() - 0.5) * shakeAmount * damping;
+            const offsetY = (Math.random() - 0.5) * shakeAmount * damping;
+            const offsetZ = (Math.random() - 0.5) * shakeAmount * damping;
+            
+            this.camera.position.x += offsetX;
+            this.camera.position.y += offsetY;
+            this.camera.position.z += offsetZ;
+            
+            frames++;
+            requestAnimationFrame(shake);
+        };
+        
+        shake();
     }
     
     addImpactEffect(position, strength) {
@@ -305,74 +354,6 @@ export class Player {
         };
         
         requestAnimationFrame(animateImpact);
-    }
-    
-    update(fallSpeed, collisionResults) {
-        // Reset acceleration
-        this.acceleration.set(0, 0, 0);
-        
-        // Apply control inputs to acceleration
-        const moveSpeed = this.controls.boost ? 
-            this.movementSpeed * this.boostMultiplier : 
-            this.movementSpeed;
-        
-        if (this.controls.left) this.acceleration.x -= moveSpeed;
-        if (this.controls.right) this.acceleration.x += moveSpeed;
-        if (this.controls.forward) this.acceleration.z -= moveSpeed;
-        if (this.controls.backward) this.acceleration.z += moveSpeed;
-        
-        // Handle collision response
-        if (collisionResults && collisionResults.length > 0) {
-            this.handleCollisions(collisionResults);
-        }
-        
-        // Update velocity with acceleration and damping
-        this.velocity.add(this.acceleration);
-        this.velocity.multiplyScalar(this.damping);
-        
-        // Limit max velocity
-        if (this.velocity.length() > this.maxVelocity) {
-            this.velocity.normalize().multiplyScalar(this.maxVelocity);
-        }
-        
-        // Update position based on velocity
-        this.position.add(this.velocity);
-        
-        // Fall down
-        this.position.y -= fallSpeed * 0.1;
-        
-        // Update model position
-        this.model.position.copy(this.position);
-        
-        // Tilt the ship based on movement
-        const targetRotationX = this.velocity.z * 0.5;
-        const targetRotationZ = -this.velocity.x * 0.5;
-        
-        this.model.rotation.x = Math.PI + targetRotationX;
-        this.model.rotation.z = targetRotationZ;
-        
-        // Update camera to follow player with downward view
-        this.camera.position.set(
-            this.position.x,
-            this.position.y + 8, // Position camera higher above player
-            this.position.z + 2  // Reduced z-offset for more downward angle
-        );
-        this.camera.lookAt(new THREE.Vector3(
-            this.position.x,
-            this.position.y - 10, // Look at a point below the player
-            this.position.z
-        ));
-        
-        // Update particle trail
-        this.updateParticleTrail(fallSpeed);
-        
-        // Update collision effect
-        this.updateCollisionEffect();
-        
-        // Decrease invulnerable time
-        if (this.invulnerableTime > 0) {
-            this.invulnerableTime--;
-        }
     }
     
     showCollisionEffect() {
@@ -424,6 +405,74 @@ export class Player {
         // Update BufferGeometry
         this.particles.geometry.attributes.position.needsUpdate = true;
         this.particles.geometry.attributes.color.needsUpdate = true;
+    }
+
+    update(fallSpeed, collisionResults) {
+        // Reset acceleration
+        this.acceleration.set(0, 0, 0);
+        
+        // Apply control inputs to acceleration
+        const moveSpeed = this.controls.boost ? 
+            this.movementSpeed * this.boostMultiplier : 
+            this.movementSpeed;
+        
+        if (this.controls.left) this.acceleration.x -= moveSpeed;
+        if (this.controls.right) this.acceleration.x += moveSpeed;
+        if (this.controls.forward) this.acceleration.z -= moveSpeed;
+        if (this.controls.backward) this.acceleration.z += moveSpeed;
+        
+        // Handle collision response - process collisions before updating position
+        if (collisionResults && collisionResults.length > 0) {
+            this.handleCollisions(collisionResults);
+        }
+        
+        // Update velocity with acceleration and damping
+        this.velocity.add(this.acceleration);
+        this.velocity.multiplyScalar(this.damping);
+        
+        // Limit max velocity (keep this after collision response)
+        if (this.velocity.length() > this.maxVelocity) {
+            this.velocity.normalize().multiplyScalar(this.maxVelocity);
+        }
+        
+        // Update position based on velocity
+        this.position.add(this.velocity);
+        
+        // Fall down
+        this.position.y -= fallSpeed * 0.1;
+        
+        // Update model position
+        this.model.position.copy(this.position);
+        
+        // Tilt the ship based on movement
+        const targetRotationX = this.velocity.z * 0.5;
+        const targetRotationZ = -this.velocity.x * 0.5;
+        
+        this.model.rotation.x = Math.PI + targetRotationX;
+        this.model.rotation.z = targetRotationZ;
+        
+        // Update camera to follow player with downward view
+        this.camera.position.set(
+            this.position.x,
+            this.position.y + 8, // Position camera higher above player
+            this.position.z + 2  // Reduced z-offset for more downward angle
+        );
+        this.camera.lookAt(new THREE.Vector3(
+            this.position.x,
+            this.position.y - 10, // Look at a point below the player
+            this.position.z
+        ));
+        
+        // Update particle trail
+        this.updateParticleTrail(fallSpeed);
+        
+        // Update collision effect
+        this.updateCollisionEffect();
+        
+        // Decrease invulnerable time
+        if (this.invulnerableTime > 0) {
+            this.invulnerableTime--;
+        }
     }
 
     getPosition() {
