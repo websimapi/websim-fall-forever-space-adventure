@@ -207,6 +207,22 @@ class Game {
         // Update player with collision results
         this.player.update(this.speed, collisionResults);
         
+        // Get collision impact and reduce speed accordingly
+        const collisionImpact = this.player.getCollisionImpact();
+        if (collisionImpact > 0) {
+            // Calculate speed reduction based on impact (stronger impacts slow down more)
+            const speedReduction = collisionImpact * 0.15;
+            
+            // Reduce speed but don't go below minimum speed
+            this.speed = Math.max(3, this.speed - speedReduction);
+            
+            // Visual feedback for speed reduction (flash the speed display)
+            this.speedElement.style.color = '#f00';
+            setTimeout(() => {
+                this.speedElement.style.color = '#fff';
+            }, 300);
+        }
+        
         // Check player health
         if (playerHealth <= 0) {
             this.gameOver();

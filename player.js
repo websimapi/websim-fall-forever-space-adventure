@@ -32,6 +32,9 @@ export class Player {
         this.health = 100;
         this.invulnerableTime = 0;
         
+        // Add a new property to track collision impact
+        this.collisionImpact = 0;
+        
         // Create player spaceship
         this.createPlayerModel();
         
@@ -225,6 +228,9 @@ export class Player {
         let totalImpulse = new THREE.Vector3(0, 0, 0);
         let positionCorrected = false;
         
+        // Reset collision impact for this frame
+        this.collisionImpact = 0;
+        
         // Process each collision
         for (const collision of collisionResults) {
             // Separate objects (resolve penetration) - only do this once
@@ -262,6 +268,9 @@ export class Player {
                         
                         // Add impact visual feedback
                         this.addImpactEffect(collision.position, impactSpeed);
+                        
+                        // Track collision impact for speed reduction
+                        this.collisionImpact = Math.max(this.collisionImpact, damage);
                     }
                 }
             }
@@ -440,6 +449,10 @@ export class Player {
     
     getHealth() {
         return this.health;
+    }
+    
+    getCollisionImpact() {
+        return this.collisionImpact;
     }
     
     reset() {
