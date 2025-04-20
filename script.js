@@ -47,9 +47,50 @@ class Game {
         this.finalScoreElement = document.getElementById('final-score');
         this.startScreen = document.getElementById('start-screen');
 
+        // Add health bar to UI
+        this.createHealthBar();
+
         // Initial camera position for downward view
         this.camera.position.set(0, 8, 2);
         this.camera.lookAt(0, -10, 0);
+    }
+
+    createHealthBar() {
+        // Create health bar container
+        const healthContainer = document.createElement('div');
+        healthContainer.id = 'health-container';
+        healthContainer.style.position = 'absolute';
+        healthContainer.style.top = '60px';
+        healthContainer.style.left = '20px';
+        healthContainer.style.width = '200px';
+        healthContainer.style.height = '20px';
+        healthContainer.style.border = '2px solid #0ff';
+        healthContainer.style.borderRadius = '5px';
+        healthContainer.style.overflow = 'hidden';
+        
+        // Create health bar
+        this.healthBar = document.createElement('div');
+        this.healthBar.id = 'health-bar';
+        this.healthBar.style.width = '100%';
+        this.healthBar.style.height = '100%';
+        this.healthBar.style.backgroundColor = '#0ff';
+        this.healthBar.style.transition = 'width 0.3s';
+        
+        // Add health bar label
+        const healthLabel = document.createElement('div');
+        healthLabel.textContent = 'SHIELDS';
+        healthLabel.style.position = 'absolute';
+        healthLabel.style.top = '0';
+        healthLabel.style.left = '10px';
+        healthLabel.style.color = '#000';
+        healthLabel.style.fontWeight = 'bold';
+        healthLabel.style.lineHeight = '20px';
+        healthLabel.style.fontSize = '12px';
+        
+        // Add elements to DOM
+        healthContainer.appendChild(this.healthBar);
+        healthContainer.appendChild(healthLabel);
+        document.getElementById('ui-container').appendChild(healthContainer);
     }
 
     setupEventListeners() {
@@ -133,19 +174,8 @@ class Game {
     updateGame() {
         if (!this.gameActive) return;
 
-        // Check for collisions before updating position
-        if (this.chunkGenerator.checkCollisions(this.player.getPosition(), this.player.getCollisionRadius())) {
-            if (!this.player.isCurrentlyInvulnerable()) {
-                this.player.handleCollision();
-                // Adjust game speed based on player's speed multiplier
-                this.speed *= this.player.currentSpeedMultiplier;
-            }
-        }
-        
-        // Increase speed over time (with a maximum) if not recently collided
-        if (this.player.currentSpeedMultiplier > 0.9) {
-            this.speed = Math.min(this.speed + this.acceleration, this.maxSpeed);
-        }
+        // Increase speed over time (with a maximum)
+        this.speed = Math.min(this.speed + this.acceleration, this.maxSpeed);
         
         // Update distance
         this.distance += this.speed * 0.01;
@@ -154,8 +184,34 @@ class Game {
         this.scoreElement.textContent = `Distance: ${Math.floor(this.distance).toLocaleString()} light-years`;
         this.speedElement.textContent = `Speed: ${Math.floor(this.speed * 1000).toLocaleString()} km/s`;
         
-        // Update player 
-        this.player.update(this.speed);
+        // Update health bar
+        const playerHealth = this.player.getHealth();
+        this.healthBar.style.width = `${playerHealth}%`;
+        
+        // Change health bar color based on health
+        if (playerHealth > 60) {
+            this.healthBar.style.backgroundColor = '#0ff';
+        } else if (playerHealth > 30) {
+            this.healthBar.style.backgroundColor = '#ff0';
+        } else {
+            this.healthBar.style.backgroundColor = '#f00';
+        }
+        
+        // Check for collisions
+        const collisionResults = this.chunkGenerator.checkCollisions(
+            this.player.getPosition(),
+            this.player.getRadius(),
+            this.player.getVelocity()
+        );
+        
+        // Update player with collision results
+        this.player.update(this.speed, collisionResults);
+        
+        // Check player health
+        if (playerHealth <= 0) {
+            this.gameOver();
+            return;
+        }
         
         // Generate and update chunks based on player position
         this.chunkGenerator.update(this.player.getPosition().y);

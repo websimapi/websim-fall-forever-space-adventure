@@ -25,13 +25,12 @@ export class Player {
         this.damping = 0.92; // Air resistance
         this.maxVelocity = 1.0;
         
-        // Add collision properties
-        this.isInvulnerable = false;
-        this.invulnerabilityTime = 1000; // ms
-        this.collisionSlowdown = 0.5; // 50% speed reduction on hit
-        this.collisionRecoveryRate = 0.02; // How fast speed recovers
-        this.collisionRadius = 1.0;
-        this.currentSpeedMultiplier = 1.0;
+        // Physics properties
+        this.radius = 1.0;
+        this.mass = 10;
+        this.elasticity = 0.5; // Bounciness factor
+        this.health = 100;
+        this.invulnerableTime = 0;
         
         // Create player spaceship
         this.createPlayerModel();
@@ -39,7 +38,7 @@ export class Player {
         // Particle trail effect
         this.createParticleTrail();
         
-        // Add collision feedback effect
+        // Collision effect
         this.createCollisionEffect();
     }
 
@@ -145,18 +144,19 @@ export class Player {
         // Store lifetime data for animation
         this.particleLifetimes = lifetimes;
     }
-
+    
     createCollisionEffect() {
-        // Create a sphere to show collision radius
-        const collisionGeometry = new THREE.SphereGeometry(this.collisionRadius, 16, 16);
-        const collisionMaterial = new THREE.MeshBasicMaterial({
+        // Create a mesh for collision effect
+        const geometry = new THREE.SphereGeometry(this.radius * 1.5, 16, 16);
+        const material = new THREE.MeshBasicMaterial({
             color: 0xff0000,
             transparent: true,
             opacity: 0,
             wireframe: true
         });
-        this.collisionSphere = new THREE.Mesh(collisionGeometry, collisionMaterial);
-        this.model.add(this.collisionSphere);
+        
+        this.collisionEffect = new THREE.Mesh(geometry, material);
+        this.scene.add(this.collisionEffect);
     }
 
     handleKeyDown(event) {
@@ -215,56 +215,7 @@ export class Player {
         }
     }
 
-    handleCollision() {
-        if (!this.isInvulnerable) {
-            // Apply slowdown
-            this.currentSpeedMultiplier = this.collisionSlowdown;
-            
-            // Make player invulnerable briefly
-            this.isInvulnerable = true;
-            
-            // Visual feedback
-            this.showCollisionEffect();
-            
-            // Reset invulnerability after delay
-            setTimeout(() => {
-                this.isInvulnerable = false;
-            }, this.invulnerabilityTime);
-        }
-    }
-
-    showCollisionEffect() {
-        // Flash the collision sphere
-        const flashDuration = 200;
-        const flashCount = 3;
-        
-        const flash = (count) => {
-            if (count <= 0) {
-                this.collisionSphere.material.opacity = 0;
-                return;
-            }
-            
-            this.collisionSphere.material.opacity = 0.5;
-            setTimeout(() => {
-                this.collisionSphere.material.opacity = 0;
-                setTimeout(() => flash(count - 1), flashDuration);
-            }, flashDuration);
-        };
-        
-        flash(flashCount);
-        
-        // Make ship model flash red
-        this.model.traverse((child) => {
-            if (child.material) {
-                child.material.emissive = new THREE.Color(0xff0000);
-                setTimeout(() => {
-                    child.material.emissive = child.material.originalEmissive || new THREE.Color(0x000000);
-                }, this.invulnerabilityTime);
-            }
-        });
-    }
-
-    update(fallSpeed) {
+    update(fallSpeed, collisionResults) {
         // Reset acceleration
         this.acceleration.set(0, 0, 0);
         
@@ -278,6 +229,11 @@ export class Player {
         if (this.controls.forward) this.acceleration.z -= moveSpeed;
         if (this.controls.backward) this.acceleration.z += moveSpeed;
         
+        // Handle collision response
+        if (collisionResults && collisionResults.length > 0) {
+            this.handleCollisions(collisionResults);
+        }
+        
         // Update velocity with acceleration and damping
         this.velocity.add(this.acceleration);
         this.velocity.multiplyScalar(this.damping);
@@ -286,17 +242,6 @@ export class Player {
         if (this.velocity.length() > this.maxVelocity) {
             this.velocity.normalize().multiplyScalar(this.maxVelocity);
         }
-        
-        // Gradually recover speed after collision
-        if (this.currentSpeedMultiplier < 1.0) {
-            this.currentSpeedMultiplier = Math.min(
-                1.0, 
-                this.currentSpeedMultiplier + this.collisionRecoveryRate
-            );
-        }
-        
-        // Apply speed multiplier to movement
-        this.velocity.multiplyScalar(this.currentSpeedMultiplier);
         
         // Update position based on velocity
         this.position.add(this.velocity);
@@ -328,6 +273,67 @@ export class Player {
         
         // Update particle trail
         this.updateParticleTrail(fallSpeed);
+        
+        // Update collision effect
+        this.updateCollisionEffect();
+        
+        // Decrease invulnerable time
+        if (this.invulnerableTime > 0) {
+            this.invulnerableTime--;
+        }
+    }
+    
+    handleCollisions(collisionResults) {
+        // Flash collision effect
+        this.showCollisionEffect();
+        
+        // Sort collisions by overlap (handle biggest penetrations first)
+        collisionResults.sort((a, b) => b.overlap - a.overlap);
+        
+        // Process each collision
+        for (const collision of collisionResults) {
+            // Separate objects (resolve penetration)
+            this.position.add(collision.normal.clone().multiplyScalar(collision.overlap));
+            
+            // Calculate relative velocity along the normal
+            const relativeVelocity = this.velocity.clone();
+            const velocityAlongNormal = relativeVelocity.dot(collision.normal);
+            
+            // Only bounce if we're moving toward the object
+            if (velocityAlongNormal < 0) {
+                // Calculate impulse scalar
+                const combinedElasticity = (this.elasticity + collision.elasticity) / 2;
+                const combinedMass = this.mass + collision.mass;
+                const impulseScalar = -(1 + combinedElasticity) * velocityAlongNormal * 
+                                      (this.mass * collision.mass / combinedMass);
+                
+                // Apply impulse
+                const impulse = collision.normal.clone().multiplyScalar(impulseScalar);
+                this.velocity.add(impulse.divideScalar(this.mass));
+                
+                // Damage player based on impact strength
+                if (this.invulnerableTime <= 0) {
+                    const damage = Math.min(Math.abs(velocityAlongNormal) * 10, 20);
+                    this.health -= damage;
+                    this.invulnerableTime = 30; // Frames of invulnerability
+                }
+            }
+        }
+    }
+    
+    showCollisionEffect() {
+        // Make collision effect visible and position it
+        this.collisionEffect.position.copy(this.position);
+        this.collisionEffect.material.opacity = 0.7;
+        this.collisionEffect.scale.set(1, 1, 1);
+    }
+    
+    updateCollisionEffect() {
+        // Fade out collision effect
+        if (this.collisionEffect.material.opacity > 0) {
+            this.collisionEffect.material.opacity -= 0.05;
+            this.collisionEffect.scale.multiplyScalar(1.05);
+        }
     }
 
     updateParticleTrail(fallSpeed) {
@@ -369,19 +375,25 @@ export class Player {
     getPosition() {
         return this.position;
     }
-
-    getCollisionRadius() {
-        return this.collisionRadius;
+    
+    getRadius() {
+        return this.radius;
     }
-
-    isCurrentlyInvulnerable() {
-        return this.isInvulnerable;
+    
+    getVelocity() {
+        return this.velocity;
     }
-
+    
+    getHealth() {
+        return this.health;
+    }
+    
     reset() {
         this.position.set(0, 0, 0);
         this.velocity.set(0, 0, 0);
         this.acceleration.set(0, 0, 0);
+        this.health = 100;
+        this.invulnerableTime = 0;
         this.controls = {
             left: false,
             right: false,
