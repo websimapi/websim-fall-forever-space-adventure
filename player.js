@@ -215,6 +215,77 @@ export class Player {
         }
     }
 
+    handleSubstepCollision(substepPosition, collisionResults, stepFraction) {
+        // Flash collision effect
+        this.showCollisionEffect();
+        
+        // Sort collisions by overlap (handle biggest penetrations first)
+        collisionResults.sort((a, b) => b.overlap - a.overlap);
+        
+        let totalImpulse = new THREE.Vector3(0, 0, 0);
+        let positionCorrected = false;
+        
+        // Process each collision
+        for (const collision of collisionResults) {
+            // Separate objects (resolve penetration) - only do this once
+            if (!positionCorrected) {
+                // Use the substep position when resolving collisions
+                this.position.copy(substepPosition);
+                this.position.add(collision.normal.clone().multiplyScalar(collision.overlap));
+                positionCorrected = true;
+            }
+            
+            // Calculate relative velocity along the normal
+            const velocityAlongNormal = this.velocity.dot(collision.normal);
+            
+            // Only bounce if we're moving toward the object
+            if (velocityAlongNormal < 0) {
+                // Calculate impulse scalar
+                const combinedElasticity = (this.elasticity + collision.elasticity) / 2;
+                const combinedMass = this.mass + collision.mass;
+                const impulseScalar = -(1 + combinedElasticity) * velocityAlongNormal * 
+                                     (this.mass * collision.mass / combinedMass);
+                
+                // Calculate impulse vector
+                const impulse = collision.normal.clone().multiplyScalar(impulseScalar);
+                
+                // Apply velocity change based on impulse and mass
+                // Cap the maximum velocity change to prevent extreme bounces at high speeds
+                const maxVelocityChange = 1.5;
+                const velocityChange = impulse.divideScalar(this.mass);
+                
+                if (velocityChange.length() > maxVelocityChange) {
+                    velocityChange.normalize().multiplyScalar(maxVelocityChange);
+                }
+                
+                totalImpulse.add(velocityChange);
+                
+                // Apply damage based on impact strength (if not invulnerable)
+                if (this.invulnerableTime <= 0) {
+                    // Higher damage for stronger impacts, but cap it to prevent excessive damage at high speeds
+                    const impactSpeed = Math.min(Math.abs(velocityAlongNormal), 2.0);
+                    const damage = Math.min(impactSpeed * 15, 25);
+                    
+                    if (damage > 5) {  // Only apply damage for significant impacts
+                        this.health -= damage;
+                        this.invulnerableTime = 30; // Frames of invulnerability
+                        
+                        // Add impact visual feedback
+                        this.addImpactEffect(collision.position, impactSpeed);
+                    }
+                }
+            }
+        }
+        
+        // Apply accumulated impulse to velocity
+        this.velocity.add(totalImpulse);
+        
+        // Extra damping for high-speed collisions to increase stability
+        if (this.velocity.length() > this.maxVelocity * 0.8) {
+            this.velocity.multiplyScalar(0.85);
+        }
+    }
+
     handleCollisions(collisionResults) {
         // Flash collision effect
         this.showCollisionEffect();
@@ -321,7 +392,7 @@ export class Player {
         if (this.controls.forward) this.acceleration.z -= moveSpeed;
         if (this.controls.backward) this.acceleration.z += moveSpeed;
         
-        // Handle collision response
+        // Handle regular collision response if not already handled in substep
         if (collisionResults && collisionResults.length > 0) {
             this.handleCollisions(collisionResults);
         }
@@ -330,8 +401,9 @@ export class Player {
         this.velocity.add(this.acceleration);
         this.velocity.multiplyScalar(this.damping);
         
-        // Limit max velocity
-        if (this.velocity.length() > this.maxVelocity) {
+        // Strict velocity limit to prevent tunneling
+        const currentSpeed = this.velocity.length();
+        if (currentSpeed > this.maxVelocity) {
             this.velocity.normalize().multiplyScalar(this.maxVelocity);
         }
         

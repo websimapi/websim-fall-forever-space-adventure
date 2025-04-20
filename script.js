@@ -197,15 +197,37 @@ class Game {
             this.healthBar.style.backgroundColor = '#f00';
         }
         
-        // Check for collisions
-        const collisionResults = this.chunkGenerator.checkCollisions(
-            this.player.getPosition(),
-            this.player.getRadius(),
-            this.player.getVelocity()
-        );
+        // For fast speeds, use subframe collision detection
+        const subSteps = Math.ceil(this.speed / 10); // More substeps for higher speeds
+        const stepSize = 1.0 / subSteps;
         
-        // Update player with collision results
-        this.player.update(this.speed, collisionResults);
+        const startPosition = this.player.getPosition().clone();
+        const velocity = this.player.getVelocity().clone();
+        const fallStep = this.speed * 0.1 / subSteps;
+        
+        for (let step = 0; step < subSteps; step++) {
+            // Calculate intermediate position for this substep
+            const currentPosition = startPosition.clone()
+                .add(velocity.clone().multiplyScalar(step * stepSize))
+                .sub(new THREE.Vector3(0, fallStep * step, 0));
+                
+            // Check for collisions at this position
+            const collisionResults = this.chunkGenerator.checkCollisions(
+                currentPosition,
+                this.player.getRadius(),
+                velocity
+            );
+            
+            // If we detected a collision in this substep
+            if (collisionResults.length > 0) {
+                // Pass both the current substep position and the collisions to the player
+                this.player.handleSubstepCollision(currentPosition, collisionResults, step * stepSize);
+                break; // Stop checking further substeps after first collision
+            }
+        }
+        
+        // Final update with any velocity changes from collisions
+        this.player.update(this.speed, []);
         
         // Check player health
         if (playerHealth <= 0) {

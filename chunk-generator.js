@@ -297,13 +297,26 @@ export class ChunkGenerator {
     checkCollisions(playerPosition, playerRadius, playerVelocity) {
         const collisionResults = [];
         
+        // Broad phase - only test objects within a reasonable distance 
+        // Adjusted to consider player's speed for faster-moving objects
+        const maxDetectionRange = playerRadius * 4 + playerVelocity.length() * 1.5;
+        
         for (const collider of this.colliders) {
             const object = collider.object;
             // Get updated world position from the object directly
             const obstacleWorldPos = collider.getWorldPosition();
             
+            // Broad phase test - skip distant objects
+            // Use squared distance for performance
+            const sqrDist = playerPosition.distanceToSquared(obstacleWorldPos);
+            const maxSqrRange = maxDetectionRange * maxDetectionRange;
+            
+            if (sqrDist > maxSqrRange) {
+                continue; // Skip this object - too far away
+            }
+            
             if (object.userData.type === 'obstacle') {
-                // Spherical object collision (working fine)
+                // Spherical object collision
                 const distance = playerPosition.distanceTo(obstacleWorldPos);
                 const combinedRadius = playerRadius + object.userData.radius;
                 
@@ -337,14 +350,11 @@ export class ChunkGenerator {
                     const radialDist = Math.sqrt(localPos.x * localPos.x + localPos.z * localPos.z);
                     
                     // For tunnel, we need to check both inside and outside collisions
-                    const insideCollision = radialDist + playerRadius > object.userData.radius;
-                    const outsideCollision = object.userData.radius > radialDist - playerRadius;
-                    
-                    if (insideCollision && outsideCollision) {
+                    if (Math.abs(radialDist - object.userData.radius) < playerRadius) {
                         // Calculate normal in local space (pointing away from cylinder wall)
                         const normalLocal = new THREE.Vector3(localPos.x, 0, localPos.z);
                         
-                        if (radialDist > 0) {
+                        if (radialDist > 0.001) {
                             normalLocal.normalize();
                         } else {
                             // Edge case: if player is exactly on the cylinder axis
@@ -362,7 +372,7 @@ export class ChunkGenerator {
                         normalWorld.applyMatrix4(rotMatrix);
                         
                         // Calculate overlap (distance to tunnel wall)
-                        const overlap = Math.abs(radialDist - object.userData.radius) + playerRadius;
+                        const overlap = playerRadius - Math.abs(radialDist - object.userData.radius);
                         
                         collisionResults.push({
                             object: object,
@@ -468,7 +478,7 @@ export class ChunkGenerator {
                 }
             }
             else if (object.userData.type === 'debris-field') {
-                // Handle debris field (already working - no changes needed)
+                // Handle debris field 
                 const distance = playerPosition.distanceTo(obstacleWorldPos);
                 
                 if (distance < object.userData.radius + playerRadius) {
